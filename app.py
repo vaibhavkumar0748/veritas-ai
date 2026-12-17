@@ -1,391 +1,525 @@
 import streamlit as st
 import re
-from datetime import datetime
 from io import BytesIO
-
+from datetime import datetime
 from reportlab.lib.pagesizes import A4
-from reportlab.platypus import (
-    SimpleDocTemplate,
-    Paragraph,
-    Spacer
-)
-from reportlab.lib.styles import getSampleStyleSheet
-
+from reportlab.pdfgen import canvas
 from evidence_engine import search_evidence
 
-
-# PAGE SETTINGS
 st.set_page_config(
-    page_title="VERITAS AI",
+    page_title="VERITAS AI | Evidence Explorer",
     page_icon="🔎",
     layout="wide"
 )
 
-
-# DESIGN
 st.markdown("""
 <style>
 .stApp {
-    background: #071329;
-    color: white;
+    background-color: #0b1020;
+    color: #f1f5f9;
 }
-
-h1, h2, h3, p, label {
-    color: #eef4ff;
+.main-title {
+    font-size: 43px;
+    font-weight: 800;
+    color: #60a5fa;
+    text-align: center;
 }
-
 .subtitle {
-    color: #a8b8d8;
-    font-size: 18px;
+    text-align: center;
+    color: #94a3b8;
+    font-size: 17px;
 }
-
-div[data-testid="stMetric"] {
-    background: #102344;
-    padding: 15px;
+.claim-card {
+    background: #151e32;
+    padding: 18px;
     border-radius: 12px;
-    border: 1px solid #29466d;
+    border: 1px solid #263653;
+    margin-bottom: 12px;
 }
-
-.stButton button {
-    border-radius: 9px;
-    font-weight: bold;
+.small-text {
+    color: #94a3b8;
+    font-size: 13px;
 }
-
 </style>
 """, unsafe_allow_html=True)
 
 
-# SESSION STORAGE
 if "history" not in st.session_state:
     st.session_state.history = []
 
-if "latest_results" not in st.session_state:
-    st.session_state.latest_results = []
+if "analysis" not in st.session_state:
+    st.session_state.analysis = None
 
 
-# HEADER
-st.title("🔎 VERITAS AI")
-
-st.markdown(
-    '<div class="subtitle">'
-    "Don't just trust AI. Understand it."
-    "</div>",
-    unsafe_allow_html=True
-)
-
-st.write(
-    "An AI evidence exploration platform. "
-    "Extract claims and discover relevant sources."
-)
-
-st.divider()
-
-
-# CLAIM EXTRACTION
 def extract_claims(text):
-    sentences = re.split(
-        r'(?<=[.!?])\s+|\n+',
-        text.strip()
-    )
+    sentences = re.split(r'(?<=[.!?])\s+', text.strip())
 
     claims = []
 
     for sentence in sentences:
         sentence = sentence.strip()
 
-        if len(sentence.split()) >= 4:
-            if sentence not in claims:
-                claims.append(sentence)
+        if len(sentence.split()) >= 3:
+            claims.append(sentence)
 
-    return claims[:8]
+    return claims[:10]
 
 
-# PDF GENERATION
-def create_pdf(results):
+def create_pdf(analysis):
     buffer = BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=A4)
 
-    document = SimpleDocTemplate(
-        buffer,
-        pagesize=A4
+    width, height = A4
+    y = height - 50
+
+    def write_line(value):
+        nonlocal y
+
+        value = str(value).encode(
+            "latin-1", "replace"
+        ).decode("latin-1")
+
+        words = value.split()
+        line = ""
+
+        for word in words:
+            if len(line + " " + word) > 90:
+                pdf.drawString(45, y, line)
+                y -= 16
+                line = word
+            else:
+                line = (line + " " + word).strip()
+
+        if line:
+            pdf.drawString(45, y, line)
+            y -= 16
+
+        if y < 60:
+            pdf.showPage()
+            y = height - 50
+
+    pdf.setFont("Helvetica-Bold", 19)
+    write_line("VERITAS AI - Evidence Report")
+
+    pdf.setFont("Helvetica", 9)
+
+    write_line(
+        "Generated: " +
+        datetime.now().strftime("%d-%m-%Y %H:%M")
     )
 
-    styles = getSampleStyleSheet()
-    story = []
+    write_line("")
 
-    story.append(
-        Paragraph("VERITAS AI - Evidence Report",
-                  styles["Title"])
+    for index, item in enumerate(analysis, 1):
+
+        write_line(f"CLAIM {index}: {item['claim']}")
+
+        evidence = item["evidence"]
+
+        write_line("RELATED EVIDENCE")
+
+        for source in evidence.get("results", []):
+
+            write_line("Source: " + source["source"])
+            write_line("Title: " + source["title"])
+            write_line("Information: " + source["snippet"][:350])
+            write_line("URL: " + source["url"])
+            write_line(
+                "Relevance: " +
+                str(source["relevance"]) + "%"
+            )
+            write_line("")
+
+        write_line("PUBLISHED FACT CHECKS")
+
+        for review in evidence.get("fact_checks", []):
+
+            write_line("Publisher: " + review["publisher"])
+            write_line("Rating: " + review["rating"])
+            write_line("Title: " + review["title"])
+            write_line("Review URL: " + review["url"])
+            write_line("")
+
+        write_line("----------------------------------------")
+
+    write_line("")
+    write_line("IMPORTANT DISCLAIMER")
+
+    write_line(
+        "Relevance is based on keyword overlap. "
+        "It is not a truth score or proof of correctness."
     )
 
-    story.append(Spacer(1, 15))
-
-    story.append(
-        Paragraph(
-            "Generated: " +
-            datetime.now().strftime("%d-%m-%Y %H:%M"),
-            styles["Normal"]
-        )
+    write_line(
+        "Published ratings belong to their original "
+        "fact-check publishers, not VERITAS AI."
     )
 
-    story.append(Spacer(1, 20))
-
-    for index, result in enumerate(results, 1):
-
-        story.append(
-            Paragraph(
-                f"Claim {index}",
-                styles["Heading2"]
-            )
-        )
-
-        story.append(
-            Paragraph(
-                result["claim"],
-                styles["BodyText"]
-            )
-        )
-
-        story.append(Spacer(1, 8))
-
-        story.append(
-            Paragraph(
-                "Status: " + result["status"],
-                styles["Normal"]
-            )
-        )
-
-        for item in result["evidence"]:
-
-            story.append(
-                Paragraph(
-                    item["source"] + ": " + item["title"],
-                    styles["Heading3"]
-                )
-            )
-
-            story.append(
-                Paragraph(
-                    item["snippet"][:700],
-                    styles["BodyText"]
-                )
-            )
-
-            story.append(
-                Paragraph(
-                    "Relevance estimate: "
-                    + str(item["relevance"]) + "%",
-                    styles["Normal"]
-                )
-            )
-
-            story.append(Spacer(1, 10))
-
-        story.append(Spacer(1, 15))
-
-    story.append(
-        Paragraph(
-            "Disclaimer: Retrieved evidence and text "
-            "overlap do not establish whether a claim "
-            "is true or false. Check original sources.",
-            styles["Italic"]
-        )
-    )
-
-    document.build(story)
-
+    pdf.save()
     buffer.seek(0)
-    return buffer.getvalue()
+
+    return buffer
 
 
-# INPUT
-st.subheader("Analyze an AI-generated answer")
-
-user_text = st.text_area(
-    "Paste your answer",
-    height=180,
-    placeholder="Paste an AI-generated answer here..."
+st.markdown(
+    '<div class="main-title">VERITAS AI</div>',
+    unsafe_allow_html=True
 )
 
-analyze = st.button(
-    "🔍 Analyze Answer",
-    type="primary",
-    use_container_width=True
+st.markdown(
+    '<div class="subtitle">'
+    'Don\'t just trust AI. Understand it.'
+    '</div>',
+    unsafe_allow_html=True
 )
 
+st.write("")
 
-# ANALYSIS
-if analyze:
+page = st.sidebar.radio(
+    "Navigation",
+    [
+        "🔎 Evidence Explorer",
+        "📊 Dashboard",
+        "📜 Analysis History",
+        "ℹ️ About VERITAS"
+    ]
+)
 
-    if not user_text.strip():
-        st.warning("Please enter some text.")
+st.sidebar.markdown("---")
+st.sidebar.caption("VERITAS AI Version 3.1")
+st.sidebar.caption("Evidence discovery platform")
 
-    else:
 
-        claims = extract_claims(user_text)
+if page == "🔎 Evidence Explorer":
 
-        if not claims:
-            st.warning("No suitable claims found.")
+    st.header("Explore Evidence")
+
+    st.write(
+        "Paste an AI-generated answer or any statement "
+        "to discover related evidence and published fact-checks."
+    )
+
+    user_text = st.text_area(
+        "Enter your text",
+        height=190,
+        placeholder=(
+            "Example: India became independent in 1947. "
+            "The Earth revolves around the Sun."
+        )
+    )
+
+    if st.button(
+        "🔍 Analyze & Find Evidence",
+        type="primary"
+    ):
+
+        if not user_text.strip():
+
+            st.warning("Please enter some text first.")
 
         else:
 
-            results = []
+            claims = extract_claims(user_text)
 
-            progress = st.progress(0)
+            if not claims:
 
-            for index, claim in enumerate(claims):
-
-                result = search_evidence(claim)
-                results.append(result)
-
-                progress.progress(
-                    (index + 1) / len(claims)
-                )
-
-            st.session_state.latest_results = results
-
-            st.session_state.history.append({
-                "time": datetime.now().strftime(
-                    "%d-%m-%Y %H:%M"
-                ),
-                "input": user_text,
-                "results": results
-            })
-
-            st.success("Evidence search completed!")
-
-
-# RESULTS
-results = st.session_state.latest_results
-
-if results:
-
-    st.divider()
-    st.header("📊 Analysis Dashboard")
-
-    total_claims = len(results)
-
-    retrieved = sum(
-        1 for result in results
-        if result["evidence"]
-    )
-
-    total_sources = sum(
-        len(result["evidence"])
-        for result in results
-    )
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("Total Claims", total_claims)
-    col2.metric("Claims with Evidence", retrieved)
-    col3.metric("Sources Retrieved", total_sources)
-
-    st.divider()
-    st.header("Claim-wise Evidence")
-
-    for index, result in enumerate(results, 1):
-
-        with st.expander(
-            f"Claim {index}: {result['claim'][:65]}",
-            expanded=True
-        ):
-
-            st.write(result["claim"])
-
-            if result["evidence"]:
-
-                st.info(
-                    "Evidence retrieved. "
-                    "This is not a truth verdict."
-                )
-
-                for item in result["evidence"]:
-
-                    st.markdown(
-                        f"**{item['source']} — {item['title']}**"
-                    )
-
-                    st.write(item["snippet"])
-
-                    st.caption(
-                        "Text relevance estimate: "
-                        f"{item['relevance']}%"
-                    )
-
-                    st.markdown(
-                        f"[Open original source]({item['url']})"
-                    )
-
-                    st.divider()
+                st.warning("No suitable claims were found.")
 
             else:
 
-                st.warning(
-                    "Insufficient evidence retrieved. "
-                    "This does not mean the claim is false."
+                analysis = []
+                progress = st.progress(0)
+                status = st.empty()
+
+                for index, claim in enumerate(claims):
+
+                    status.write(
+                        f"Searching claim {index + 1} "
+                        f"of {len(claims)}..."
+                    )
+
+                    evidence = search_evidence(claim)
+
+                    analysis.append({
+                        "claim": claim,
+                        "evidence": evidence
+                    })
+
+                    progress.progress(
+                        (index + 1) / len(claims)
+                    )
+
+                st.session_state.analysis = analysis
+
+                st.session_state.history.append({
+                    "date": datetime.now().strftime(
+                        "%d-%m-%Y %H:%M"
+                    ),
+                    "claims": len(claims),
+                    "analysis": analysis
+                })
+
+                status.success("Analysis completed!")
+
+    if st.session_state.analysis:
+
+        analysis = st.session_state.analysis
+
+        total_claims = len(analysis)
+
+        claims_with_evidence = sum(
+            1 for item in analysis
+            if item["evidence"]["results"]
+        )
+
+        total_sources = sum(
+            len(item["evidence"]["results"])
+            for item in analysis
+        )
+
+        total_fact_checks = sum(
+            len(item["evidence"].get("fact_checks", []))
+            for item in analysis
+        )
+
+        st.divider()
+        st.subheader("Analysis Overview")
+
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric("Total Claims", total_claims)
+        col2.metric("Evidence Sources", total_sources)
+        col3.metric("Published Fact Checks", total_fact_checks)
+
+        st.divider()
+        st.subheader("Claim-wise Analysis")
+
+        for index, item in enumerate(analysis, 1):
+
+            with st.expander(
+                f"Claim {index}: {item['claim']}",
+                expanded=True
+            ):
+
+                evidence = item["evidence"]
+
+                st.markdown("### Related Evidence")
+
+                results = evidence.get("results", [])
+
+                if not results:
+
+                    st.info("No related evidence retrieved.")
+
+                else:
+
+                    for source in results:
+
+                        st.markdown(
+                            f"**{source['title']}**"
+                        )
+
+                        st.caption(
+                            f"{source['source']} | "
+                            f"Keyword relevance: "
+                            f"{source['relevance']}%"
+                        )
+
+                        st.write(source["snippet"])
+
+                        if source["url"]:
+                            st.markdown(
+                                f"[Open Source]({source['url']})"
+                            )
+
+                        st.divider()
+
+                st.markdown("### Published Fact Checks")
+
+                fact_checks = evidence.get(
+                    "fact_checks", []
                 )
 
-            for error in result.get("errors", []):
-                st.caption(error)
+                if not fact_checks:
+
+                    st.info(
+                        "No published fact-check review "
+                        "was retrieved for this claim. "
+                        "This does not mean the claim is true."
+                    )
+
+                else:
+
+                    for review in fact_checks:
+
+                        st.markdown(
+                            f"**{review['title'] or 'Fact-check review'}**"
+                        )
+
+                        st.write(
+                            "Publisher:",
+                            review["publisher"]
+                        )
+
+                        st.write(
+                            "Original publisher rating:",
+                            review["rating"]
+                        )
+
+                        if review["claimant"]:
+                            st.write(
+                                "Claimant:",
+                                review["claimant"]
+                            )
+
+                        if review["review_date"]:
+                            st.write(
+                                "Review date:",
+                                review["review_date"]
+                            )
+
+                        if review["url"]:
+                            st.markdown(
+                                f"[Read Original Fact Check]"
+                                f"({review['url']})"
+                            )
+
+                        st.divider()
+
+                st.caption(
+                    "VERITAS AI does not independently "
+                    "confirm the truth of a claim. "
+                    "Publisher ratings are shown as reported "
+                    "by their original publishers."
+                )
+
+        pdf_data = create_pdf(analysis)
+
+        st.download_button(
+            label="📥 Download Evidence Report (PDF)",
+            data=pdf_data,
+            file_name="veritas_evidence_report.pdf",
+            mime="application/pdf"
+        )
 
 
-    # PDF DOWNLOAD
-    st.divider()
-    st.subheader("📄 Download Report")
+elif page == "📊 Dashboard":
 
-    pdf_data = create_pdf(results)
+    st.header("Project Dashboard")
 
-    st.download_button(
-        label="Download PDF Report",
-        data=pdf_data,
-        file_name="veritas_ai_report.pdf",
-        mime="application/pdf",
-        use_container_width=True
+    history = st.session_state.history
+
+    total_analyses = len(history)
+
+    total_claims = sum(
+        item["claims"] for item in history
+    )
+
+    total_sources = sum(
+        len(claim["evidence"]["results"])
+        for item in history
+        for claim in item["analysis"]
+    )
+
+    total_fact_checks = sum(
+        len(claim["evidence"].get("fact_checks", []))
+        for item in history
+        for claim in item["analysis"]
+    )
+
+    col1, col2 = st.columns(2)
+
+    col1.metric("Total Analyses", total_analyses)
+    col2.metric("Claims Analyzed", total_claims)
+
+    col3, col4 = st.columns(2)
+
+    col3.metric("Sources Retrieved", total_sources)
+    col4.metric("Published Fact Checks", total_fact_checks)
+
+    st.info(
+        "Dashboard statistics are based on this active session."
     )
 
 
-# HISTORY
-st.divider()
-st.header("📚 Analysis History")
+elif page == "📜 Analysis History":
 
-if not st.session_state.history:
+    st.header("Analysis History")
 
-    st.caption("No analysis history yet.")
+    history = st.session_state.history
 
-else:
+    if not history:
 
-    for index, item in enumerate(
-        reversed(st.session_state.history), 1
-    ):
+        st.info("No analysis history available yet.")
 
-        with st.expander(
-            f"Analysis {index} — {item['time']}"
+    else:
+
+        for index, item in enumerate(
+            reversed(history), 1
         ):
 
-            st.write(item["input"])
+            with st.expander(
+                f"Analysis {index} | {item['date']}"
+            ):
 
-            st.write(
-                "Claims extracted: "
-                + str(len(item["results"]))
-            )
+                st.write(
+                    "Claims analyzed:",
+                    item["claims"]
+                )
 
-    if st.button("Clear History"):
+                for claim in item["analysis"]:
 
-        st.session_state.history = []
-        st.session_state.latest_results = []
+                    st.write("•", claim["claim"])
 
-        st.rerun()
+        if st.button("Clear History"):
+
+            st.session_state.history = []
+            st.session_state.analysis = None
+
+            st.rerun()
 
 
-# FOOTER
-st.divider()
+elif page == "ℹ️ About VERITAS":
 
-st.caption(
-    "VERITAS AI | Educational AI Research Project"
-)
+    st.header("About VERITAS AI")
 
-st.caption(
-    "Evidence retrieval prototype. "
-    "Relevance scores measure text overlap, "
-    "not factual confidence."
-)
+    st.write("""
+    VERITAS AI is an evidence discovery platform.
+
+    It helps users explore information behind AI-generated
+    answers by extracting claims and searching for related
+    information from external sources.
+    """)
+
+    st.subheader("Features")
+
+    st.markdown("""
+    - Automatic claim extraction
+    - Wikipedia evidence search
+    - Crossref research paper search
+    - Published fact-check retrieval
+    - Original publisher ratings
+    - Source links
+    - Downloadable PDF reports
+    - Analysis dashboard
+    - Session-based analysis history
+    """)
+
+    st.subheader("Technology Stack")
+
+    st.write(
+        "Python | Streamlit | Requests | "
+        "Wikipedia API | Crossref API | Google Fact Check API"
+    )
+
+    st.info(
+        "VERITAS AI discovers potentially relevant evidence "
+        "and published fact-checks. It does not independently "
+        "prove that a claim is true or false."
+    )
+
+    st.markdown("---")
+
+    st.caption(
+        "VERITAS AI | Don't just trust AI. Understand it."
+    )

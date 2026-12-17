@@ -266,7 +266,8 @@ if page == "🔎 Evidence Explorer":
         analysis = st.session_state.analysis
 
         total_claims = len(analysis)
-
+        for item in analysis:
+          item["evidence"].setdefault("results", [])
         claims_with_evidence = sum(
             1 for item in analysis
             if item["evidence"]["results"]
